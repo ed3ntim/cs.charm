@@ -24,7 +24,8 @@ document the shader):
   roughness gets brightness/contrast, metalness is remapped
 * glitter: flake normal map (alpha = flake mask) tilts the normal and adds
   rainbow sparkle inside the effect mask
-* iridescence: thin film, pearlescent: hue shift toward glancing angles,
+* iridescence: F0 pulled toward a rainbow hue by N.V (as cs.weapon),
+  pearlescent: hue shift toward glancing angles,
   both inside the effect mask
 """
 
@@ -34,7 +35,7 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are renamed (existing
 # materials keep working) and rebuilt.
-GROUP_VERSION = 4
+GROUP_VERSION = 5
 VERSION_KEY = "cs_charm_version"
 
 WEAPON_GROUP = "CS2 Charm Weapon"
@@ -205,16 +206,39 @@ def _build_weapon(tree):
     nrm = b.mix("VECTOR", g_fac, base_n.outputs[0], flake_n.outputs[0], y=-300)
     nrm = b.vmath("NORMALIZE", nrm, y=-300)
 
-    # -- iridescence (thin film) ---------------------------------------------
+    # -- iridescence -------------------------------------------------------------
+    # Same model as cs.weapon (nodes/paint.py iridescence, checked against
+    # in-game icons): F0 = mix(0.02, albedo, metal) moves toward the rainbow
+    # hue fract(N.V * scale + hue shift) at equal luminance.
     b.column(-250)
     irid_amount = b.math("MULTIPLY", b.math("MINIMUM", irid, 1.0, y=-1600), sfx, y=-1600)
-    film = b.math("MULTIPLY", b.math("ADD", b.math("MULTIPLY", irid_hue, 600.0, y=-1700), 150.0, y=-1700),
-                  b.math("MAXIMUM", irid_scale, 0.1, y=-1700), y=-1700)
-    film = b.math("MULTIPLY", film, irid_amount, y=-1600)
+    ndotv = b.math("SUBTRACT", 1.0, facing.outputs["Facing"], y=-1700)
+    hue_i = b.math("FRACT", b.math("ADD", b.math("MULTIPLY", ndotv, irid_scale, y=-1700), irid_hue, y=-1700),
+                   y=-1700)
+    rainbow = b.node("ShaderNodeCombineColor", y=-1800, mode="HSV")
+    b.set_or_link(rainbow, 0, hue_i)
+    b.set_or_link(rainbow, 1, 1.0)
+    b.set_or_link(rainbow, 2, 1.0)
+    b.column(-50)
+    lum_w = (0.2125, 0.7154, 0.0721)
+    n_rgb = b.vmath("NORMALIZE", b.vmath("MAXIMUM", rainbow.outputs[0], (0.001, 0.001, 0.001), y=-1800), y=-1800)
+    f0 = b.mix("RGBA", metal, (0.02, 0.02, 0.02, 1.0), col, y=-1600)
+    lum = b.vmath("DOT_PRODUCT", f0, lum_w, y=-1600)
+    nlum = b.vmath("DOT_PRODUCT", n_rgb, lum_w, y=-1800)
+    b.column(150)
+    k = b.math("MINIMUM", b.math("DIVIDE", lum, b.math("MAXIMUM", nlum, 1e-6, y=-1800), y=-1700),
+               b.math("MULTIPLY", lum, 3.0, y=-1600), y=-1700)
+    iri = b.mix("RGBA", irid_amount, f0, b.vmath("SCALE", n_rgb, scale=k, y=-1800), y=-1700)
+    b.column(300)
+    # Metals take F0 as base color (col + metal * (iri - f0) leaves charms
+    # without iridescence untouched), dielectrics get it as specular tint.
+    col = b.vmath("ADD", col, b.vmath("SCALE", b.vmath("SUBTRACT", iri, f0, y=-1600), scale=metal, y=-1600),
+                  y=300)
+    spec_tint = b.mix("RGBA", metal, b.vmath("SCALE", iri, scale=50.0, y=-1800), WHITE, y=-1700)
 
-    bsdf = principled(b, x=400, y=0)
+    bsdf = principled(b, x=500, y=0)
     set_bsdf(b, bsdf, Base_Color=col, Metallic=metal, Roughness=rough, Normal=nrm,
-             Thin_Film_Thickness=film)
+             Specular_Tint=spec_tint)
     b.link(bsdf.outputs[0], out)
 
 
