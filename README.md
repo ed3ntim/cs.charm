@@ -5,7 +5,7 @@ with their pattern applied: colors, detail, glitter and special effects
 such as the fill level of the Butane Buddy follow the pattern number like
 in the game. Charms can be placed interactively on a weapon, attached via
 Parent or Child Of and optionally swing with rigid body physics.
-Target: Blender 5.2, compatible back to 4.5.
+Target: Blender 5.3, compatible back to 4.5.
 
 **For plugin excluding the charm assets (CS2 export required) [⬇ Download cs_charm.zip (latest release)](https://github.com/ed3ntim/cs.charm/releases/latest/download/cs_charm.zip)**
 
