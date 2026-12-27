@@ -285,8 +285,16 @@ class ShadingTest(unittest.TestCase):
         for got, want in zip(values[(S.NODE_MAIN, "Color Tint")], (1.0, 0.2140, 0.0509, 1.0)):
             self.assertAlmostEqual(got, want, places=4)
         self.assertEqual(values[(S.NODE_MAIN, "Glitter Intensity")], 0.25)
-        self.assertEqual(values[(S.NODE_GLITTER_UV, "Scale X")], 4.0)
+        self.assertEqual(values[(S.NODE_GLITTER_UV, "Scale X")], 10.0)  # 2.5 tiles per unit in the game shader
         self.assertEqual(values[(S.NODE_MAIN, "Iridescence")], 0.0)  # F_IRIDESCENCE off
+
+    def test_glitter_scale_zero_reads_the_corner_texel(self):
+        # Lil' Smokey and others: scale 0 = the texture's top left texel everywhere.
+        values = S.node_values(self.spec(C.SHADER_WEAPON, {"F_GLITTER": 1, "g_fGlitterScale": 0}))
+        self.assertEqual(values[(S.NODE_GLITTER_UV, "Scale Y")], 0.0)
+        self.assertEqual(0.5 + values[(S.NODE_GLITTER_UV, "Offset X")], 0.0)
+        v = 0.5 + values[(S.NODE_GLITTER_UV, "Offset Y")]
+        self.assertTrue(1.0 - 1.0 / 512 < v < 1.0, v)
 
     def test_feature_switches(self):
         spec = self.spec(C.SHADER_WEAPON, {"g_fHueShift": 99, "g_fGlitterIntensity": 1.0})

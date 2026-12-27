@@ -156,8 +156,22 @@ class SpawnTest(CharmTestCase):
         glitter = gem_mat.node_tree.nodes["TEX_GLITTER"]
         self.assertEqual(glitter.inputs["Vector"].links[0].from_node.name, S.NODE_GLITTER_UV)
         self.assertEqual(glitter.image.colorspace_settings.name, "Non-Color")
+        # Sparkles are added as diffuse light on top of the surface.
+        diffuse = next(n for n in main.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfDiffuse")
+        self.assertTrue(diffuse.inputs["Color"].is_linked)
+        self.assertEqual(diffuse.outputs[0].links[0].to_node.bl_idname, "ShaderNodeAddShader")
         color = gem_mat.node_tree.nodes["TEX_COLOR"]
         self.assertEqual(color.image.colorspace_settings.name, "sRGB")
+
+    def test_pearlescence_rotates_in_radians(self):
+        tree = groups.ensure_group("WEAPON")
+        rotate = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeVectorRotate")
+        self.assertEqual(tuple(rotate.inputs["Axis"].default_value), (1.0, 1.0, 1.0))
+        # scale * facing * mask goes straight into the angle, no degree conversion.
+        self.assertEqual(rotate.inputs["Angle"].links[0].from_node.operation, "MULTIPLY")
+        # CS2 uses negative scales too (Glitter Bomb, Lil' Boo).
+        sock = next(s for s in tree.interface.items_tree if s.name == "Pearlescent")
+        self.assertLess(sock.min_value, -50.0)
 
     def test_pattern_update(self):
         obj = self.spawn(self.gem)

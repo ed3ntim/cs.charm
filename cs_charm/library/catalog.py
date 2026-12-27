@@ -164,7 +164,7 @@ class Charm:
                 labels.append("Pattern Glitter")
             if seed & {"g_vMetalnessRemapRange"}:
                 labels.append("Pattern Metal")
-            if seed & {"g_flPearlescentScale"} or float(spec.params.get("g_flPearlescentScale", 0) or 0) > 0:
+            if seed & {"g_flPearlescentScale"} or float(spec.params.get("g_flPearlescentScale", 0) or 0) != 0:
                 labels.append("Pearlescent")
             if spec.flag("F_IRIDESCENCE") and (float(spec.params.get("g_flIridescentStrength", 0) or 0) > 0
                                                or "g_flIridescentStrength" in seed):

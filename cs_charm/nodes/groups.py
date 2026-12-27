@@ -22,10 +22,10 @@ document the shader):
   only inside the tint mask
 * ``g_tMetalness`` is packed: R roughness, G metalness, B effect mask;
   roughness gets brightness/contrast, metalness is remapped
-* glitter: flake normal map (alpha = flake mask) tilts the normal and adds
-  rainbow sparkle inside the effect mask
+* glitter: flake normal map (alpha = flake mask) makes view-dependent
+  sparkles inside the effect mask (formula from the game shader)
 * iridescence: F0 pulled toward a rainbow hue by N.V (as cs.weapon),
-  pearlescent: hue shift toward glancing angles,
+  pearlescent: hue rotation toward glancing angles (radians),
   both inside the effect mask
 """
 
@@ -35,7 +35,7 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are renamed (existing
 # materials keep working) and rebuilt.
-GROUP_VERSION = 5
+GROUP_VERSION = 7
 VERSION_KEY = "cs_charm_version"
 
 WEAPON_GROUP = "CS2 Charm Weapon"
@@ -100,6 +100,105 @@ def _build_uv(tree):
 # csgo_weapon.vfx
 # ---------------------------------------------------------------------------
 
+LUMINANCE = (0.2125, 0.7154, 0.0721)
+
+
+def _pearlescence(b, col, normal, scale, mask):
+    """csgo_weapon pearlescence, same model as cs.weapon: the color rotates
+    around the grey axis by scale * (1 - N.V) * mask radians, blended in by
+    saturation^0.125. Off at scale 0."""
+    weight = b.node("ShaderNodeLayerWeight", y=500)
+    b.set_or_link(weight, "Blend", 0.5)  # Facing = 1 - |N.V|
+    b.link(normal, weight.inputs["Normal"])
+    angle = b.math("MULTIPLY", b.math("MULTIPLY", weight.outputs["Facing"], scale, y=500), mask, y=500)
+    rotate = b.node("ShaderNodeVectorRotate", y=500, rotation_type="AXIS_ANGLE")
+    b.set_or_link(rotate, "Vector", col)
+    b.set_or_link(rotate, "Axis", (1.0, 1.0, 1.0))
+    b.set_or_link(rotate, "Angle", angle)
+    hsv = b.node("ShaderNodeSeparateColor", y=700, mode="HSV")
+    b.set_or_link(hsv, 0, col)
+    off = b.math("LESS_THAN", b.math("ABSOLUTE", scale, y=900), 1e-6, y=900)
+    fac = b.math("MAXIMUM", b.math("POWER", hsv.outputs[1], 0.125, y=700), off, y=700)
+    return b.mix("RGBA", fac, b.vmath("DOT_PRODUCT", col, LUMINANCE, y=700), rotate.outputs[0], y=300)
+
+
+def _glitter(b, col, rough, metal, normal, sfx, flake_color, flake_mask, intensity, balance, spread):
+    """csgo_weapon S_GLITTER, same model as cs.weapon (nodes/paint.py glitter):
+    sin() of the view vector reflected on the flake normal gives sparkles
+    where it exceeds a threshold, white or rainbow colored by balance and
+    spread. The flakes also lower roughness, brighten dark albedo, raise
+    metalness and bump the normal slightly.
+    Returns (color, roughness, metalness, normal, sparkle color)."""
+    def add(p, q):
+        return b.math("ADD", p, q, y=-1300)
+
+    def sub(p, q):
+        return b.math("SUBTRACT", p, q, y=-1300)
+
+    def mul(p, q):
+        return b.math("MULTIPLY", p, q, y=-1300)
+
+    def clamp0(p):
+        return b.math("MAXIMUM", p, 0.0, y=-1300)
+
+    def lerp(lo, hi):
+        return b.mix("FLOAT", spread, lo, hi, y=-1500)
+
+    def luminance(channels):
+        return b.vmath("DOT_PRODUCT", b.combine(*channels, y=-1300), LUMINANCE, y=-1300)
+
+    b.column(-850)
+    amount = mul(sfx, b.math("MINIMUM", intensity, 1.0, y=-1300))
+    # The compiled flake texture is already a unit RGB normal map.
+    _nx, _ny, nz = b.separate_color(flake_color, y=-1100)
+    gz = sub(mul(nz, 2.0), 1.0)
+    flake_n = b.node("ShaderNodeNormalMap", y=-1100)
+    b.set_or_link(flake_n, "Color", flake_color)
+    flake = b.vmath("SCALE", flake_n.outputs[0], scale=gz, y=-1100)
+
+    b.column(-700)
+    view = b.node("ShaderNodeNewGeometry", y=-1500).outputs["Incoming"]
+    n = b.vmath("NORMALIZE", b.vmath("ADD", normal, flake, y=-1100), y=-1100)
+    reflected = b.vmath("REFLECT", view, n, y=-1100)
+    s = [b.math("SINE", c, y=-1100) for c in
+         b.separate(b.vmath("SCALE", reflected, scale=lerp(12.0, 5.6), y=-1100), y=-1100)]
+
+    b.column(-550)
+    threshold = lerp(0.99, 0.8)
+    gain = b.math("DIVIDE", 1.0, sub(1.0, threshold), y=-1500)
+    peaks = [mul(clamp0(sub(c, threshold)), gain) for c in s]
+    white = b.math("POWER", luminance([clamp0(mul(c, -1.0)) for c in s]), 4.0, y=-1300)
+    white = add(white, mul(luminance([b.math("SUBTRACT", 0.15, c, y=-1300, clamp=True) for c in s]),
+                           clamp0(balance)))
+    b.column(-400)
+    negative = mul(gain, clamp0(mul(balance, -1.0)))
+    exponent = lerp(4.0, 0.5)
+    rainbow = mul(clamp0(sub(1.0, balance)), 4.0)
+    channels = []
+    for i in range(3):
+        k = (i + 1) % 3
+        shifted = add(peaks[k], mul(clamp0(sub(mul(s[k], -1.0), threshold)), negative))
+        channels.append(add(white, mul(add(peaks[i], b.math("POWER", shifted, exponent, y=-1300)), rainbow)))
+
+    b.column(-250)
+    tint = b.vmath("NORMALIZE", b.vmath("MAXIMUM", col, (0.0003, 0.0003, 0.0003), y=-1300), y=-1300)
+    tint = b.vmath("ADD", b.vmath("SCALE", tint, scale=1.007, y=-1300), (0.05, 0.05, 0.05), y=-1300)
+    facing = clamp0(b.vmath("DOT_PRODUCT", view, normal, y=-1500))
+    strength = mul(mul(flake_mask, facing), mul(intensity, sfx))
+    sparkle = b.vmath("SCALE", b.vmath("MULTIPLY", b.combine(*channels, y=-1300), tint, y=-1300),
+                      scale=strength, y=-1300)
+
+    flakes = mul(mul(amount, flake_mask), b.math("ABSOLUTE", sub(1.0, gz), y=-1300))
+    rough = mul(rough, sub(1.0, mul(flakes, 0.25)))
+    metal = b.math("MAXIMUM", metal, mul(mul(flakes, 0.5), amount), y=-800)
+    dark = b.map_range(b.vmath("DOT_PRODUCT", col, LUMINANCE, y=-1300), 0.0, 0.8, 1.0, 0.0, y=-1300,
+                       interpolation="SMOOTHSTEP")
+    col = b.vmath("SCALE", col, scale=add(1.0, mul(mul(flakes, 2.5), dark)), y=300)
+    bumped = b.vmath("NORMALIZE", b.vmath("ADD", normal, b.vmath("SCALE", flake, scale=mul(amount, 0.04), y=-300),
+                                          y=-300), y=-300)
+    return col, rough, metal, bumped, sparkle
+
+
 def _build_weapon(tree):
     b = GroupBuilder(tree)
     # Texture samples
@@ -135,14 +234,14 @@ def _build_weapon(tree):
     m_max = b.input("Metal Max", default=1.0, lo=0.0, hi=1.0, description="g_vMetalnessRemapRange.y")
     g_int = b.input("Glitter Intensity", default=0.0, lo=0.0, hi=4.0, description="g_fGlitterIntensity")
     g_rainbow = b.input("Glitter Rainbow", default=0.0, lo=-4.0, hi=4.0,
-                        description="g_fGlitterRainbowBalance: shifts the sparkle hues")
+                        description="g_fGlitterRainbowBalance: rainbow (-1) to white (1) sparkles")
     g_spread = b.input("Glitter Rainbow Spread", default=0.0, lo=0.0, hi=4.0,
-                       description="g_fGlitterRainbowSpread: how colorful the sparkle is")
+                       description="g_fGlitterRainbowSpread: more and larger sparkles")
     irid = b.input("Iridescence", default=0.0, lo=0.0, hi=4.0, description="g_flIridescentStrength")
     irid_scale = b.input("Iridescence Scale", default=1.0, lo=0.0, hi=10.0, description="g_flIridescentScale")
     irid_hue = b.input("Iridescence Hue", default=0.5, lo=-4.0, hi=4.0, description="g_flIridescentHueShift")
-    pearl = b.input("Pearlescent", default=0.0, lo=0.0, hi=360.0,
-                    description="g_flPearlescentScale: hue shift in degrees toward glancing angles")
+    pearl = b.input("Pearlescent", default=0.0, lo=-360.0, hi=360.0,
+                    description="g_flPearlescentScale: hue rotation in radians toward glancing angles")
     ao_strength = b.input("AO Strength", default=1.0, lo=0.0, hi=1.0, factor=True)
     n_strength = b.input("Normal Strength", default=1.0, lo=0.0, hi=10.0)
     out = b.output("BSDF")
@@ -163,12 +262,12 @@ def _build_weapon(tree):
     # g_vColorTint colors only the tint mask (Sticker Slab: the label frame
     # in the sticker's rarity color); without a mask the whole charm.
     col = b.mix("RGBA", b.math("MULTIPLY", tint_amount, tint, y=150), col, color_tint, blend="MULTIPLY", y=300)
-    # Pearlescent: hue drifts toward glancing angles inside the effect mask.
+    b.column(-400)
+    base_n = b.node("ShaderNodeNormalMap", y=-200)
+    b.set_or_link(base_n, "Strength", n_strength)
+    b.set_or_link(base_n, "Color", normal)
     b.column(-300)
-    facing = b.node("ShaderNodeLayerWeight", y=500)
-    b.set_or_link(facing, "Blend", 0.5)
-    pearl_deg = b.math("MULTIPLY", facing.outputs["Facing"], pearl, y=500)
-    col = _hue_shift(b, col, pearl_deg, fac=sfx, y=300)
+    col = _pearlescence(b, col, base_n.outputs[0], pearl, sfx)
     col = b.mix("RGBA", ao_strength, col, ao, blend="MULTIPLY", y=300)
 
     # -- roughness / metalness -----------------------------------------------
@@ -180,37 +279,18 @@ def _build_weapon(tree):
                    1.0, y=-500)
     metal = b.map_range(metal, 0.0, 1.0, m_min, m_max, y=-800)
 
-    # -- glitter ---------------------------------------------------------------
-    b.column(-700)
-    g_fac = b.math("MULTIPLY", b.math("MULTIPLY", glitter_m, sfx, y=-1100), g_int, y=-1100, clamp=True)
-    gx, gy, _gz = b.separate_color(glitter_n, y=-1300)
-    b.column(-450)
-    sparkle_hue = b.math("MULTIPLY", b.math("ADD", b.math("ADD", gx, gy, y=-1300), g_rainbow, y=-1300),
-                         360.0, y=-1300)
-    sparkle = _hue_shift(b, (1.0, 0.25, 0.25, 1.0), sparkle_hue, y=-1300)
-    b.column(-250)
-    sparkle = b.mix("RGBA", b.math("MINIMUM", g_spread, 1.0, y=-1300), WHITE, sparkle, y=-1300)
-    col = b.mix("RGBA", b.math("MULTIPLY", g_fac, 0.6, y=-1100), col, sparkle, y=300)
-    metal = b.mix("FLOAT", g_fac, metal, 1.0, y=-800)
-    rough = b.mix("FLOAT", g_fac, rough, 0.12, y=-500)
-
-    # -- normals -----------------------------------------------------------------
-    b.column(-300)
-    base_n = b.node("ShaderNodeNormalMap", y=-200)
-    b.set_or_link(base_n, "Strength", n_strength)
-    b.set_or_link(base_n, "Color", normal)
-    flake_n = b.node("ShaderNodeNormalMap", y=-400)
-    b.set_or_link(flake_n, "Strength", 1.0)
-    b.set_or_link(flake_n, "Color", glitter_n)
-    b.column(0)
-    nrm = b.mix("VECTOR", g_fac, base_n.outputs[0], flake_n.outputs[0], y=-300)
-    nrm = b.vmath("NORMALIZE", nrm, y=-300)
+    # -- normal and glitter ----------------------------------------------------
+    b.column(-900)
+    col, rough, metal, nrm, sparkle = _glitter(b, col, rough, metal, base_n.outputs[0], sfx, glitter_n, glitter_m,
+                                               g_int, g_rainbow, g_spread)
 
     # -- iridescence -------------------------------------------------------------
     # Same model as cs.weapon (nodes/paint.py iridescence, checked against
     # in-game icons): F0 = mix(0.02, albedo, metal) moves toward the rainbow
     # hue fract(N.V * scale + hue shift) at equal luminance.
     b.column(-250)
+    facing = b.node("ShaderNodeLayerWeight", y=-1500)
+    b.set_or_link(facing, "Blend", 0.5)
     irid_amount = b.math("MULTIPLY", b.math("MINIMUM", irid, 1.0, y=-1600), sfx, y=-1600)
     ndotv = b.math("SUBTRACT", 1.0, facing.outputs["Facing"], y=-1700)
     hue_i = b.math("FRACT", b.math("ADD", b.math("MULTIPLY", ndotv, irid_scale, y=-1700), irid_hue, y=-1700),
@@ -220,11 +300,10 @@ def _build_weapon(tree):
     b.set_or_link(rainbow, 1, 1.0)
     b.set_or_link(rainbow, 2, 1.0)
     b.column(-50)
-    lum_w = (0.2125, 0.7154, 0.0721)
     n_rgb = b.vmath("NORMALIZE", b.vmath("MAXIMUM", rainbow.outputs[0], (0.001, 0.001, 0.001), y=-1800), y=-1800)
     f0 = b.mix("RGBA", metal, (0.02, 0.02, 0.02, 1.0), col, y=-1600)
-    lum = b.vmath("DOT_PRODUCT", f0, lum_w, y=-1600)
-    nlum = b.vmath("DOT_PRODUCT", n_rgb, lum_w, y=-1800)
+    lum = b.vmath("DOT_PRODUCT", f0, LUMINANCE, y=-1600)
+    nlum = b.vmath("DOT_PRODUCT", n_rgb, LUMINANCE, y=-1800)
     b.column(150)
     k = b.math("MINIMUM", b.math("DIVIDE", lum, b.math("MAXIMUM", nlum, 1e-6, y=-1800), y=-1700),
                b.math("MULTIPLY", lum, 3.0, y=-1600), y=-1700)
@@ -239,7 +318,14 @@ def _build_weapon(tree):
     bsdf = principled(b, x=500, y=0)
     set_bsdf(b, bsdf, Base_Color=col, Metallic=metal, Roughness=rough, Normal=nrm,
              Specular_Tint=spec_tint)
-    b.link(bsdf.outputs[0], out)
+    # The sparkles light like extra diffuse albedo.
+    diffuse = b.node("ShaderNodeBsdfDiffuse", x=500, y=-700)
+    b.set_or_link(diffuse, "Color", sparkle)
+    b.link(base_n.outputs[0], diffuse.inputs["Normal"])
+    add = b.node("ShaderNodeAddShader", x=750, y=0)
+    b.link(bsdf.outputs[0], add.inputs[0])
+    b.link(diffuse.outputs[0], add.inputs[1])
+    b.link(add.outputs[0], out)
 
 
 # ---------------------------------------------------------------------------

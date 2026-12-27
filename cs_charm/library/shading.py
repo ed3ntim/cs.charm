@@ -33,6 +33,13 @@ KIND_X = "X"          # first component of a vector param
 KIND_Y = "Y"          # second component
 KIND_POINT = "POINT"  # Source model-space point -> Blender object space (meters)
 KIND_RANGE = "RANGE"  # three Source distances (min, mid, max) -> meters
+KIND_TILES = "TILES"  # g_fGlitterScale -> flake tiles per UV unit
+# The game tiles from the texture corner (top left), the UV group scales
+# around the center. Matters at scale 0: one texel for the whole charm.
+KIND_TILES_X = "TILES_X"
+KIND_TILES_Y = "TILES_Y"
+
+GLITTER_TILES = 2.5  # csgo_weapon: glitter uv = uv0 * 2.5 * g_fGlitterScale
 
 # Source2Viewer exports models in meters with Source Y as Blender X:
 # Blender (x, y, z) = (y, -x, z) * SOURCE_UNIT for a Source model-space point.
@@ -73,8 +80,10 @@ WEAPON_BINDINGS = (
     Binding("g_vDetailTexCoordOffset", NODE_DETAIL_UV, "Offset X", KIND_X),
     Binding("g_vDetailTexCoordOffset", NODE_DETAIL_UV, "Offset Y", KIND_Y),
     Binding("g_flDetailTexCoordRotation", NODE_DETAIL_UV, "Rotation"),
-    Binding("g_fGlitterScale", NODE_GLITTER_UV, "Scale X"),
-    Binding("g_fGlitterScale", NODE_GLITTER_UV, "Scale Y"),
+    Binding("g_fGlitterScale", NODE_GLITTER_UV, "Scale X", KIND_TILES),
+    Binding("g_fGlitterScale", NODE_GLITTER_UV, "Scale Y", KIND_TILES),
+    Binding("g_fGlitterScale", NODE_GLITTER_UV, "Offset X", KIND_TILES_X),
+    Binding("g_fGlitterScale", NODE_GLITTER_UV, "Offset Y", KIND_TILES_Y),
 )
 
 LIQUID_BINDINGS = (
@@ -194,6 +203,12 @@ def _convert(value, kind):
         return (y * SOURCE_UNIT, -x * SOURCE_UNIT, z * SOURCE_UNIT)
     if kind == KIND_RANGE:
         return tuple(_component(value, i) * SOURCE_UNIT for i in range(3))
+    if kind in (KIND_TILES, KIND_TILES_X, KIND_TILES_Y):
+        tiles = _component(value, 0) * GLITTER_TILES
+        if kind == KIND_TILES:
+            return tiles
+        # Y: just below the top edge, v = 1.0 would wrap to the bottom row.
+        return (tiles - 1.0) / 2.0 if kind == KIND_TILES_X else (1.0 - tiles) / 2.0 - 1e-4
     return _component(value, 0)
 
 
