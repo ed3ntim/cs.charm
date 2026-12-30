@@ -16,6 +16,9 @@ MODULE_ID = "cs_charm"
 ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
 # Only present in personal builds (tools/build_zip.py --with-charms).
 BUNDLED_LIBRARY_DIR = os.path.join(ADDON_DIR, "charms", "bundled")
+# Used while no library folder is set. Outside of Blender's folders: those are
+# per Blender version, and uninstalling an extension deletes its user folder.
+DEFAULT_LIBRARY_DIR = os.path.join(os.path.expanduser("~"), "cs-library", "cs_charm")
 # Extra charm and sticker folders loaded before all others. Nothing ships
 # there since 2.0 (no demo set); the tests point them at tests/fixtures.
 CORE_LIBRARY_DIR = ""
@@ -76,12 +79,16 @@ def user_path(sub="", create=True):
     return ""
 
 
-def user_library_dir():
-    """Absolute user library path from the preferences, or '' if unset/invalid."""
+def library_target():
+    """Library folder from the preferences or the default, existing or not."""
     settings = prefs()
-    if settings is None or not settings.user_path:
-        return ""
-    path = bpy.path.abspath(settings.user_path)
+    custom = settings.user_path if settings is not None else ""
+    return bpy.path.abspath(custom) if custom else DEFAULT_LIBRARY_DIR
+
+
+def user_library_dir():
+    """The user library folder, or '' if it does not exist."""
+    path = library_target()
     return path if os.path.isdir(path) else ""
 
 
@@ -90,8 +97,8 @@ def _sticker_dirs_of(module, settings):
     # cs.sticker keeps user_path on its preferences, or in a settings group
     # (newer versions, host mode)
     user = getattr(getattr(settings, "settings", settings), "user_path", "") if settings else ""
-    if user:
-        out.append(bpy.path.abspath(user))
+    out.append(bpy.path.abspath(user) if user
+               else os.path.join(os.path.expanduser("~"), "cs-library", "cs_sticker"))  # its default
     root = os.path.dirname(os.path.abspath(module.__file__)) if module and module.__file__ else ""
     if root:
         out += [os.path.join(root, "stickers", "bundled"), os.path.join(root, "stickers", "core")]

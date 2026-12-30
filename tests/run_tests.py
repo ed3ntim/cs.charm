@@ -32,6 +32,8 @@ FIXTURES = os.path.join(HERE, "fixtures", "library")
 utils.CORE_LIBRARY_DIR = FIXTURES
 utils.CORE_STICKER_DIR = os.path.join(FIXTURES, "stickers")
 
+utils.DEFAULT_LIBRARY_DIR = ""    # never the library of the person testing
+
 suite = unittest.defaultTestLoader.discover(HERE, pattern="test_*.py")
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 sys.exit(0 if result.wasSuccessful() else 1)

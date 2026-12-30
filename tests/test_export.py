@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _load_tool():
-    path = os.path.join(ROOT, "tools", "export_cs2_charms.py")
+    path = os.path.join(ROOT, "cs_charm", "export_cs2_charms.py")
     spec = importlib.util.spec_from_file_location("export_cs2_charms", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

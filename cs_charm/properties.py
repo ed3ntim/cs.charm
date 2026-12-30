@@ -128,7 +128,6 @@ class CSCHARM_PG_state(bpy.types.PropertyGroup):
         name="Rarity", description="Filter by rarity",
         items=_rarity_enum, update=_on_filter_change,
     )
-    show_warnings: BoolProperty(name="Show Load Warnings", default=False)
 
     # Sticker picker of the Sticker Slab
     sticker_items: CollectionProperty(type=CSCHARM_PG_sticker_item)
@@ -142,7 +141,6 @@ class CSCHARM_PG_state(bpy.types.PropertyGroup):
                                      update=_on_sticker_filter)
     sticker_finish: EnumProperty(name="Finish", items=_sticker_finish_enum, update=_on_sticker_filter)
     sticker_rarity: EnumProperty(name="Rarity", items=_sticker_rarity_enum, update=_on_sticker_filter)
-    show_preview: BoolProperty(name="Preview", default=True)
 
 
 ATTACH_ITEMS = [

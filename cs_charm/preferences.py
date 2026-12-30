@@ -11,10 +11,23 @@ them through draw_prefs(); no AddonPreferences, no uninstall button.
 Older versions kept the values directly on the AddonPreferences. Those
 stay declared there (hidden) and are moved into the settings once."""
 
+import os
+
 import bpy
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 
 from . import utils
+from .kit import buttons
+
+
+KIT = buttons.Kit(
+    prefix="cs_charm", title="cs.charm", package="cs_charm",
+    version=buttons.manifest_version(utils.ADDON_DIR), addon_dir=utils.ADDON_DIR,
+    repo="ed3ntim/cs.charm", asset="cs_charm.zip", website="https://ed3n.gallery/apps/cs-charm/",
+    user_path=utils.user_path, settings=utils.prefs,
+    script=os.path.join(utils.ADDON_DIR, "export_cs2_charms.py"), protected=("charms/bundled",),
+    library_path=utils.library_target, on_library=lambda: bpy.ops.cs_charm.refresh_library(),
+    size_hint="about 1 GB while exporting")
 
 
 def install_location(context):
@@ -87,11 +100,17 @@ def _on_font_change(self, context):
 class CSCHARM_PG_settings(bpy.types.PropertyGroup):
     user_path: StringProperty(
         name="Charm Library Folder",
-        description="Folder made by tools/export_cs2_charms.py (catalog.json + models), "
+        description="Folder for the exported charms (catalog.json + models), "
                     "or any folder with .glb/.gltf charm models. "
                     "First-level sub-folders become collections",
         subtype="DIR_PATH",
         update=_on_path_change,
+    )
+    cs2_path: StringProperty(
+        name="CS2 Folder",
+        description="Only needed when CS2 is not found automatically: the folder "
+                    "\"Counter-Strike Global Offensive\"",
+        subtype="DIR_PATH",
     )
     sticker_path: StringProperty(
         name="Sticker Library",
@@ -118,16 +137,13 @@ SETTINGS_KEYS = ("user_path", "sticker_path", "label_font", "include_incomplete"
 
 def draw_prefs(layout, settings):
     """Settings UI, for the AddonPreferences and for a host add-on."""
-    layout.prop(settings, "user_path")
+    layout.prop(settings, "user_path", placeholder=utils.DEFAULT_LIBRARY_DIR)
+    KIT.draw_cs2(layout)
+    KIT.draw_library(layout)
     row = layout.row(align=True)
     row.operator("cs_charm.refresh_library", icon="FILE_REFRESH")
     row.operator("cs_charm.open_user_folder", icon="FILEBROWSER")
     layout.prop(settings, "include_incomplete")
-    col = layout.column(align=True)
-    col.label(text="Export the CS2 charms from your own game install:", icon="INFO")
-    col.label(text="  python tools/export_cs2_charms.py --out <folder> --download-s2v")
-    col.label(text="Loose models also work: <folder>/<Collection>/name.glb")
-
     box = layout.box()
     box.label(text="Sticker Slab", icon="IMAGE_RGB_ALPHA")
     box.prop(settings, "sticker_path")
@@ -150,8 +166,11 @@ class CSCHARM_AP_preferences(bpy.types.AddonPreferences):
 
     def draw(self, context):
         layout = self.layout
+        KIT.draw_update(layout)
+        layout.separator()
         draw_prefs(layout, self.settings)
         layout.separator()
+        KIT.draw_links(layout)
         row = layout.row()
         row.alert = True
         row.operator("cs_charm.uninstall", icon="TRASH")
@@ -180,6 +199,7 @@ def register(host=None):
     global _standalone
     bpy.utils.register_class(CSCHARM_PG_settings)
     _standalone = host is None
+    KIT.register(_standalone)
     if not _standalone:
         return
     bpy.utils.register_class(CSCHARM_OT_uninstall)
@@ -191,6 +211,7 @@ def register(host=None):
 
 def unregister():
     global _standalone
+    KIT.unregister()
     if _standalone:
         bpy.utils.unregister_class(CSCHARM_AP_preferences)
         bpy.utils.unregister_class(CSCHARM_OT_uninstall)

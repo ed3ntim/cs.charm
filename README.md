@@ -7,9 +7,9 @@ in the game. Charms can be placed interactively on a weapon, attached via
 Parent or Child Of and optionally swing with rigid body physics.
 Target: Blender 5.3, compatible back to 4.5.
 
-**For plugin excluding the charm assets (CS2 export required) [⬇ Download cs_charm.zip (latest release)](https://github.com/ed3ntim/cs.charm/releases/latest/download/cs_charm.zip)**
-
-**For the version including all charm assets visit my page [⬇ Download cs_charm - all charms.zip](https://ed3n.gallery/apps/cs-charm/)**
+**[⬇ Download cs_charm.zip (latest release)](https://github.com/ed3ntim/cs.charm/releases/latest/download/cs_charm.zip)**
+(the add-on only; it creates the charm library from your own game
+install, see [CS2 charms](#cs2-charms))
 
 ## Installation
 
@@ -19,14 +19,18 @@ Target: Blender 5.3, compatible back to 4.5.
    and pick the zip (drag & drop onto the Blender window works too).
 3. 3D Viewport sidebar (`N`), tab **cs.charm**.
 
+*Check for Update* in the preferences looks for a newer release on GitHub
+and installs it on click. With *Allow Online Access* (*Preferences >
+System*) the add-on checks once a day and shows a popup once per new
+version. Your charm library is kept.
+
 To remove the add-on: *Preferences > Add-ons > cs.charm > Uninstall
 cs.charm* (or Blender's own *⌄ > Uninstall* next to the extension).
 Charms already placed in your files stay as they are, your exported charm
 library is kept.
 
-The add-on ships without charms: export the CS2 charms from your own game
-installation (see [CS2 charms](#cs2-charms)) and set the folder as
-*Charm Library Folder* in the add-on preferences.
+The add-on ships without charms: create the library from your own game
+installation (see [CS2 charms](#cs2-charms)).
 
 ## Usage
 
@@ -34,8 +38,8 @@ installation (see [CS2 charms](#cs2-charms)) and set the folder as
    and rarity. The info box shows rarity, effects (pattern, glitter,
    liquid, ...) and the inventory icon as preview.
 2. **Placement**:
-   - **Pattern** (0 to 100000) or the random button: every spawn gets a
-     new random pattern when *Random* is on.
+   - **Pattern** (0 to 100000) with a button that gives every spawn a
+     new random pattern.
    - **Size**: *Absolute* (default) uses the CS2 model size in meters times
      *Scale*. *Relative* sets the charm height to a percentage of the
      target's longest side; about 7 % matches a charm on a rifle in any
@@ -60,14 +64,15 @@ installation (see [CS2 charms](#cs2-charms)) and set the folder as
      RMB/Esc = finish/cancel.
    - **Spawn on Selected**: onto the selected mesh, at the point closest to
      the 3D cursor (Shift+right-click on the surface sets the cursor).
-   - **Manual (at Cursor)**: at the 3D cursor, facing along the cursor's
+   - **Spawn at Cursor**: at the 3D cursor, facing along the cursor's
      -Y axis, attached to the active object if one is selected.
 3. **Active Charm** (always just the active object, even with several
    charms selected): change the pattern (the material updates live, the
    panel lists what the pattern changes), scale, rotation, tilt, lean and
    offset, attach to another object, add or remove physics. *Set Anchor
-   from Position* takes over a charm you moved by hand. *Material
-   Parameters* exposes every input of the charm node groups.
+   from Position* takes over a charm you moved by hand. *Material*
+   exposes every input of the charm node groups. *Delete Charm* removes
+   the charm with its physics helpers.
    Duplicated charms (Shift+D, Alt+D) get their own mesh, materials and
    physics right away, so editing one copy never changes the others.
 
@@ -90,8 +95,8 @@ rarity, preview); new slabs get the picked sticker.
 
 Stickers come from a cs.sticker library: set *Sticker Library* in the
 add-on preferences to a folder with a `catalog.json` (for example the
-output of cs.sticker's `tools/export_cs2_stickers.py`). Left empty,
-cs.charm uses the folders of an installed cs.sticker. *Slab Label Font* takes any
+library cs.sticker creates). Left empty, cs.charm uses the library of
+cs.sticker. *Slab Label Font* takes any
 .ttf/.otf, Blender's built-in font is the default.
 
 ### Physics
@@ -122,13 +127,26 @@ option off before *Add Physics* if the charm hangs freely anyway.
 
 ## CS2 charms
 
-Valve's charm models and textures are copyrighted game assets and are not
-part of this repository or the release. `tools/export_cs2_charms.py`
-exports them from **your own** CS2 installation with
-[Source2Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat)
-into a library the add-on reads: about 80 charms in 8 collections, roughly
-250 MB. The tool needs Python 3.10+ and nothing else (Blender's bundled
-Python works too).
+Valve's charm models and textures are copyrighted game assets and are not part of this
+repository or the release. The add-on exports them from **your own** CS2
+installation with
+[Source2Viewer](https://github.com/ValveResourceFormat/ValveResourceFormat):
+
+1. *Preferences > Add-ons > cs.charm > Create Library*. About 80 charms in 8
+   collections, roughly 250 MB.
+2. The library goes to `cs-library/cs_charm` in your user folder. To put it
+   elsewhere, set another empty folder first.
+3. If CS2 is not found, choose its folder under *CS2 Folder*.
+
+Downloading Source2Viewer needs *Preferences > System > Allow Online
+Access*. After a CS2 update click *Update Library*; the library only
+changes when the export succeeds. 
+
+### Command line
+
+The same export without Blender's window (it clears the subfolders of
+`--out`). It needs Python 3.10+ and nothing else (Blender's bundled Python
+works too).
 
 ```
 python tools/export_cs2_charms.py --out D:/cs2_charms --download-s2v
@@ -154,8 +172,7 @@ Options:
 - `--keep-raw` keeps the raw export in `<out>/_raw`, `--skip-export`
   rebuilds the library from it without exporting again.
 
-Then either set *Preferences > Add-ons > cs.charm > Charm Library Folder*
-to the `--out` folder, or bake everything into a personal add-on zip:
+Then set the `--out` folder in *Preferences > Add-ons > cs.charm*, or bake everything into a personal add-on zip:
 
 ```
 python tools/build_zip.py --with-charms D:/cs2_charms
