@@ -35,7 +35,7 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are renamed (existing
 # materials keep working) and rebuilt.
-GROUP_VERSION = 7
+GROUP_VERSION = 8
 VERSION_KEY = "cs_charm_version"
 
 WEAPON_GROUP = "CS2 Charm Weapon"
@@ -149,11 +149,12 @@ def _glitter(b, col, rough, metal, normal, sfx, flake_color, flake_mask, intensi
 
     b.column(-850)
     amount = mul(sfx, b.math("MINIMUM", intensity, 1.0, y=-1300))
-    # The compiled flake texture is already a unit RGB normal map.
-    _nx, _ny, nz = b.separate_color(flake_color, y=-1100)
-    gz = sub(mul(nz, 2.0), 1.0)
+    # Unit normal map, blue rebuilt from red and green: Source2Viewer 21 leaves it empty.
+    nx, ny, _nz = b.separate_color(flake_color, y=-1100)
+    gx, gy = sub(mul(nx, 2.0), 1.0), sub(mul(ny, 2.0), 1.0)
+    gz = b.math("SQRT", clamp0(sub(sub(1.0, mul(gx, gx)), mul(gy, gy))), y=-1300)
     flake_n = b.node("ShaderNodeNormalMap", y=-1100)
-    b.set_or_link(flake_n, "Color", flake_color)
+    b.link(b.combine(nx, ny, add(mul(gz, 0.5), 0.5), y=-1100), flake_n.inputs["Color"])
     flake = b.vmath("SCALE", flake_n.outputs[0], scale=gz, y=-1100)
 
     b.column(-700)

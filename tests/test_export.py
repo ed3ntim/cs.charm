@@ -303,6 +303,18 @@ class BuildLibraryTest(unittest.TestCase):
             flask = cat.get(charms[1]["id"])
             self.assertTrue(any(m.is_liquid for m in flask.materials()))
 
+    def test_textures_missing_next_to_the_model(self):
+        """Source2Viewer 21 leaves out masks and details in the model export."""
+        with tempfile.TemporaryDirectory() as tmp:
+            raw, items = os.path.join(tmp, "raw"), os.path.join(tmp, "items_game.txt")
+            _write(items, ITEMS_GAME)
+            _fake_export(raw)
+            defs, _packs = X.load_items(items)
+            before = X.needed_textures(raw, defs)
+            os.remove(os.path.join(raw, "weapons", "keychains", "test", "kc_dog_mask_png_3c4d.png"))
+            self.assertEqual({os.path.basename(p) for p in X.needed_textures(raw, defs) - before},
+                             {"kc_dog_mask_png_3c4d.vtex_c"})
+
     def test_move_shared_model(self):
         # Community charms share the blank model: moving it for the first
         # one must not break the second.
@@ -318,6 +330,33 @@ class BuildLibraryTest(unittest.TestCase):
             shared = [c["model"] for c in charms if "kc_blank" in c["model"]]
             self.assertEqual(shared, ["workshop_blanks/kc_blank.glb"] * 2)
             self.assertTrue(os.path.isfile(os.path.join(out, shared[0])))
+
+
+class SourceViewerVersionTest(unittest.TestCase):
+    """21.2 lists no textures in decompiled materials: a newer tool than the tested one is replaced."""
+
+    def find(self, text, download=False):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = os.path.join(tmp, "Source2Viewer-CLI.exe")
+            open(exe, "w").close()
+            versions = [text, "Version: 21.1.7798+942df5b"]
+            with mock.patch.object(X.subprocess, "run", side_effect=lambda *a, **k: mock.Mock(stdout=versions[0])), \
+                    mock.patch.object(X.shutil, "which", return_value=None), \
+                    mock.patch.object(X, "download_s2v", side_effect=lambda dest: versions.pop(0)) as load:
+                found = X.find_s2v(exe, tmp, download)
+            return found == exe, load.called
+
+    def test_newer_version_is_replaced(self):
+        self.assertEqual(self.find("Version: 21.2.8000+abc", download=True), (True, True))
+
+    def test_newer_version_without_download_stops(self):
+        with self.assertRaises(SystemExit):
+            self.find("Version: 22.0.1")
+
+    def test_tested_or_unknown_version_is_kept(self):
+        for text in ("Version: 21.1.7798+942df5b", "Version: 20.1.7000", ""):
+            self.assertEqual(self.find(text, download=True), (True, False))
 
 
 if __name__ == "__main__":

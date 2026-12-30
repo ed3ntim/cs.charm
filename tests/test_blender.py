@@ -113,6 +113,15 @@ class RegistrationTest(CharmTestCase):
             groups._BUILDERS["LIQUID"] = (name, build)
         self.assertGreater(len(groups.ensure_group("LIQUID").nodes), 20)
 
+    def test_flake_normal_ignores_blue(self):
+        """Source2Viewer 21 leaves the blue channel of the flake map empty."""
+        tree = groups.ensure_group("WEAPON")
+        links = [l for n in tree.nodes if n.type == "GROUP_INPUT" for l in n.outputs["Glitter Normal"].links]
+        self.assertTrue(links)
+        for link in links:
+            self.assertIn(link.to_node.type, {"SEPXYZ", "SEPARATE_COLOR"})
+            self.assertFalse(link.to_node.outputs[2].links)
+
     def test_node_groups(self):
         for tree in groups.ensure_all():
             self.assertEqual(tree.get(groups.VERSION_KEY), groups.GROUP_VERSION)

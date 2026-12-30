@@ -19,8 +19,9 @@ What it does:
    the compiled textures next to the model and the CS2 material into the
    glTF extras),
 3. decompiles the charm materials for their ``DynamicParams`` (the pattern
-   formulas) and exports the textures of override materials (community
-   charms share one blank model and swap the material),
+   formulas) and exports their textures the model export left out (masks,
+   detail, glitter; community charms share one blank model and swap the
+   material),
 4. exports the inventory images as previews and writes catalog.json.
 
 Requirements: CS2 installed via Steam, Source2Viewer-CLI
@@ -48,7 +49,10 @@ import zipfile
 
 LIB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "library")
 
-S2V_RELEASES = "https://api.github.com/repos/ValveResourceFormat/ValveResourceFormat/releases/latest"
+# shortcut: pinned, 21.2 dropped the "Compiled Textures" block of decompiled materials
+# (libraries without textures); raise it once a newer version is tested with all exporters.
+S2V_VERSION = (21, 1)
+S2V_RELEASE = "https://api.github.com/repos/ValveResourceFormat/ValveResourceFormat/releases/tags/21.1"
 S2V_ASSET = "cli-windows-x64.zip"
 S2V_NAMES = ("Source2Viewer-CLI.exe", "Source2Viewer-CLI")
 
@@ -132,8 +136,8 @@ def find_cs2(explicit=""):
 
 
 def download_s2v(dest):
-    print("downloading Source2Viewer-CLI (latest release) ...")
-    req = urllib.request.Request(S2V_RELEASES, headers={"Accept": "application/vnd.github+json"})
+    print("downloading Source2Viewer-CLI ...")
+    req = urllib.request.Request(S2V_RELEASE, headers={"Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         release = json.load(resp)
     asset = next((a for a in release.get("assets", []) if a["name"] == S2V_ASSET), None)
@@ -147,17 +151,28 @@ def download_s2v(dest):
     print(f"Source2Viewer-CLI {release.get('tag_name')} -> {dest}")
 
 
+def s2v_too_new(exe):
+    """Newer than the version the export was tested with. Unknown counts as usable."""
+    try:
+        text = subprocess.run([exe, "--version"], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=60).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    match = re.search(r"Version:\s*(\d+)\.(\d+)", text)
+    return bool(match) and (int(match[1]), int(match[2])) > S2V_VERSION
+
+
 def find_s2v(explicit, tools_dir, download):
     candidates = [explicit] if explicit else []
     candidates += [os.path.join(tools_dir, n) for n in S2V_NAMES]
     candidates += [shutil.which(n) or "" for n in S2V_NAMES]
     for c in candidates:
-        if c and os.path.isfile(c):
+        if c and os.path.isfile(c) and not s2v_too_new(c):
             return c
     if download:
         download_s2v(tools_dir)
         return find_s2v("", tools_dir, False)
-    raise SystemExit("Source2Viewer-CLI not found. Pass --s2v <path> or use --download-s2v")
+    raise SystemExit("Source2Viewer-CLI 21.1 not found. Pass --s2v <path> or use --download-s2v")
 
 
 def run_s2v(exe, vpk, out, filters, extensions=None, decompile=True, threads=8, extra=()):
@@ -492,14 +507,19 @@ def _material_spec(raw, vmat_path, extras, glb_dir):
 
 
 def needed_textures(raw, defs):
-    """Compiled textures of override materials that no model export wrote."""
+    """Compiled textures of all charm materials that no model export wrote
+    (Source2Viewer 21 only writes those glTF knows: no tint mask, detail, glitter)."""
     out = set()
     for _idx, entry in charm_entries(defs):
-        override = entry.get("keychain_material", "")
-        vmat_file = _vpk_to_raw(raw, override, ".vmat") if override else ""
-        if vmat_file and os.path.isfile(vmat_file):
-            for vtex in parse_vmat(vmat_file)["compiled"].values():
-                out.add(vtex.replace("\\", "/") + "_c")
+        glb = model_raw_path(raw, entry["pedestal_display_model"])
+        paths = {entry.get("keychain_material", "")}
+        if os.path.isfile(glb):
+            paths.update(path for _slot, path, _extras in slot_vmats(glb, entry))
+        for path in filter(None, paths):
+            vmat_file = _vpk_to_raw(raw, path, ".vmat")
+            if os.path.isfile(vmat_file):
+                out.update(vtex.replace("\\", "/") + "_c" for vtex in parse_vmat(vmat_file)["compiled"].values()
+                           if not G.texture_file(vtex, os.path.dirname(glb)))
     return out
 
 
@@ -550,7 +570,7 @@ def main():
         print(f"3/5 materials ({len(vmats)}, for the pattern formulas)")
         run_s2v(exe, vpk, raw, vmats, extensions="vmat_c", threads=args.threads)
         textures = needed_textures(raw, defs)
-        print(f"4/5 override textures ({len(textures)})")
+        print(f"4/5 material textures ({len(textures)})")
         if textures:
             run_s2v(exe, vpk, raw, textures, extensions="vtex_c", threads=args.threads)
         icons = {ICON_ROOT + e["image_inventory"] + "_png.vtex_c" for _i, e in entries if e.get("image_inventory")}
