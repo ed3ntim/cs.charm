@@ -116,6 +116,10 @@ class CSCHARM_PG_state(bpy.types.PropertyGroup):
     items: CollectionProperty(type=CSCHARM_PG_item)
     index: IntProperty(name="Charm", default=0, update=_on_select)
 
+    inspect_link: StringProperty(
+        name="Inspect Link",
+        description="Paste an inspect link, console command or hex data of a charm, then spawn it")
+
     search: StringProperty(
         name="Search", description="Filter by name, collection, rarity, effect or tag (all words must match)",
         options={"TEXTEDIT_UPDATE"}, update=_on_filter_change,

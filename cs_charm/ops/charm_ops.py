@@ -7,7 +7,9 @@ import bpy
 from mathutils import Vector
 
 from .. import utils
-from ..library import patterns, registry
+from ..kit import inspect_link
+from ..library import patterns, registry, sticker_registry
+from ..nodes import slab
 from . import physics
 from . import placement as P
 from .spawn import (
@@ -15,14 +17,14 @@ from .spawn import (
 )
 
 
-def _spawn(op, context, location, normal, target):
-    charm = registry.selected_charm(context)
+def _spawn(op, context, location, normal, target, charm=None, pattern=None):
+    charm = charm or registry.selected_charm(context)
     if charm is None:
         op.report({"ERROR"}, "No charm selected in the library")
         return None
     settings = context.scene.cs_charm_place
     try:
-        obj, warnings = create_charm_object(context, charm, pick_pattern(settings))
+        obj, warnings = create_charm_object(context, charm, pick_pattern(settings) if pattern is None else pattern)
     except RuntimeError as exc:
         op.report({"ERROR"}, str(exc))
         return None
@@ -33,6 +35,16 @@ def _spawn(op, context, location, normal, target):
     select_only(context, obj)
     report_warnings(op, warnings)
     return obj
+
+
+def _spawn_at_cursor(op, context, charm=None, pattern=None):
+    cursor = context.scene.cursor
+    # The cursor's -Y axis is the "surface normal" the charm faces along.
+    normal = cursor.matrix.to_3x3() @ Vector((0.0, -1.0, 0.0))
+    active = context.active_object
+    target = active if active is not None and active.select_get() and not utils.is_charm(active) \
+        and not utils.is_helper(active) else None
+    return _spawn(op, context, cursor.location.copy(), normal, target, charm, pattern)
 
 
 class CSCHARM_OT_spawn_on_selected(bpy.types.Operator):
@@ -69,13 +81,53 @@ class CSCHARM_OT_spawn_at_cursor(bpy.types.Operator):
         return context.mode == "OBJECT"
 
     def execute(self, context):
-        cursor = context.scene.cursor
-        # The cursor's -Y axis is the "surface normal" the charm faces along.
-        normal = cursor.matrix.to_3x3() @ Vector((0.0, -1.0, 0.0))
-        active = context.active_object
-        target = active if active is not None and active.select_get() and not utils.is_charm(active) \
-            and not utils.is_helper(active) else None
-        obj = _spawn(self, context, cursor.location.copy(), normal, target)
+        return {"FINISHED"} if _spawn_at_cursor(self, context) else {"CANCELLED"}
+
+
+class CSCHARM_OT_import_inspect(bpy.types.Operator):
+    """Spawn the charm of a CS2 inspect link with its pattern at the 3D cursor, a Sticker Slab with its sticker"""
+    bl_idname = "cs_charm.import_inspect"
+    bl_label = "Import Inspect Link"
+    bl_options = {"REGISTER", "UNDO"}
+
+    link: bpy.props.StringProperty(name="Link", description="Inspect link, console command or hex data")
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "OBJECT"
+
+    def execute(self, context):
+        try:
+            item = inspect_link.parse_item(self.link)
+        except inspect_link.LinkError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        if item["defindex"] not in (inspect_link.DEF_CHARM, inspect_link.DEF_SLAB):
+            self.report({"ERROR"}, inspect_link.other_addon(item, "cs.charm"))
+            return {"CANCELLED"}
+        keychain = item["keychains"][0] if item["keychains"] else {}
+        charms = registry.get_catalog().charms
+        def_index = keychain.get("id", 0)
+        if item["defindex"] == inspect_link.DEF_SLAB:
+            charm = next((c for c in charms if slab.is_slab_charm(c)), None)
+        else:
+            charm = next((c for c in charms if def_index and c.def_index == def_index), None)
+        if charm is None:
+            self.report({"ERROR"}, f"Charm {def_index} is not in the library (highlight charms are not supported)")
+            return {"CANCELLED"}
+        state = context.window_manager.cs_charm
+        picked, kit = state.sticker_id, 0
+        if slab.is_slab_charm(charm):
+            # New slabs take the picked sticker: pick the one of the link for this spawn.
+            kit = keychain.get("sticker") or (item["stickers"][0].get("id", 0) if item["stickers"] else 0)
+            sticker = next((s for s in sticker_registry.get_library().stickers if kit and s.kit_id == kit), None)
+            state.sticker_id = sticker.id if sticker else ""
+            if kit and sticker is None:
+                self.report({"WARNING"}, f"Sticker {kit} is not in the sticker library")
+        try:
+            obj = _spawn_at_cursor(self, context, charm, min(keychain.get("pattern", 0), patterns.PATTERN_MAX))
+        finally:
+            state.sticker_id = picked
         return {"FINISHED"} if obj else {"CANCELLED"}
 
 
@@ -234,6 +286,7 @@ class CSCHARM_OT_reset_placement(bpy.types.Operator):
 
 
 classes = (
+    CSCHARM_OT_import_inspect,
     CSCHARM_OT_spawn_on_selected,
     CSCHARM_OT_spawn_at_cursor,
     CSCHARM_OT_randomize_pattern,

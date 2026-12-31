@@ -122,6 +122,31 @@ class RegistrationTest(CharmTestCase):
             self.assertIn(link.to_node.type, {"SEPXYZ", "SEPARATE_COLOR"})
             self.assertFalse(link.to_node.outputs[2].links)
 
+    def test_hue_shift_turns_the_tinted_color(self):
+        """csgo_weapon tints first: Disco MAC gets its pattern color from both."""
+        tree = groups.ensure_group("WEAPON")
+
+        def upstream(node, seen):
+            for sock in node.inputs:
+                for link in sock.links:
+                    seen.add((link.from_node.bl_idname, link.from_socket.name))
+                    if link.from_node.bl_idname != "NodeGroupInput":
+                        upstream(link.from_node, seen)
+            return seen
+        rotations = [upstream(n, set()) for n in tree.nodes if n.bl_idname == "ShaderNodeVectorRotate"]
+        hue = [seen for seen in rotations if ("NodeGroupInput", "Hue Shift") in seen
+               and ("NodeGroupInput", "Pearlescent") not in seen]
+        self.assertEqual(len(hue), 1)
+        for name in ("Color", "Color Tint", "Detail", "Contrast", "Brightness"):
+            self.assertIn(("NodeGroupInput", name), hue[0])
+        self.assertNotIn(("NodeGroupInput", "Saturation"), hue[0])
+        # csgo_simple_liquid: color times brightness, darker at the surface line.
+        tree = groups.ensure_group("LIQUID")
+        self.assertFalse([n for n in tree.nodes if n.bl_idname == "ShaderNodeHueSaturation"])
+        rotate, = [upstream(n, set()) for n in tree.nodes if n.bl_idname == "ShaderNodeVectorRotate"]
+        for name in ("Liquid Color", "Liquid Hue Shift", "Liquid Brightness", "Waterline"):
+            self.assertIn(("NodeGroupInput", name), rotate)
+
     def test_node_groups(self):
         for tree in groups.ensure_all():
             self.assertEqual(tree.get(groups.VERSION_KEY), groups.GROUP_VERSION)
@@ -174,7 +199,9 @@ class SpawnTest(CharmTestCase):
 
     def test_pearlescence_rotates_in_radians(self):
         tree = groups.ensure_group("WEAPON")
-        rotate = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeVectorRotate")
+        # The other rotation is the hue shift, in degrees.
+        rotate = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeVectorRotate"
+                      and n.inputs["Angle"].links[0].from_node.operation != "RADIANS")
         self.assertEqual(tuple(rotate.inputs["Axis"].default_value), (1.0, 1.0, 1.0))
         # scale * facing * mask goes straight into the angle, no degree conversion.
         self.assertEqual(rotate.inputs["Angle"].links[0].from_node.operation, "MULTIPLY")

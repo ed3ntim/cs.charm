@@ -5,7 +5,7 @@
 import bpy
 
 from .. import utils
-from ..kit import ui
+from ..kit import inspect_link, ui
 from ..library import registry, sticker_registry
 from ..library import shading as S
 from ..nodes import material as M
@@ -83,6 +83,7 @@ class CSCHARM_PT_library(_Panel, bpy.types.Panel):
         layout = self.layout
         state = context.window_manager.cs_charm
         catalog = registry.get_catalog()
+        inspect_link.draw(layout, state, "cs_charm.import_inspect")
         ui.search(layout, state, "cs_charm.refresh_library")
         if not catalog.charms:
             ui.empty(layout, "charms", utils.ADDON_ID)

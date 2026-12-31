@@ -37,6 +37,10 @@ installation (see [CS2 charms](#cs2-charms)).
 1. **Library**: search by name, collection or tag, filter by collection
    and rarity. The info box shows rarity, effects (pattern, glitter,
    liquid, ...) and the inventory icon as preview.
+   **Inspect link** (top row): paste the CS2 inspect link of a charm and press
+   **Spawn**: it comes with its pattern at the 3D cursor, a Sticker Slab with
+   its sticker. Highlight charms are not supported. Old links of the form `S...A...D...`
+   hold no item data and cannot be read.
 2. **Placement**:
    - **Pattern** (0 to 100000) with a button that gives every spawn a
      new random pattern.

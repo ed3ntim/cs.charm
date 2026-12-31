@@ -16,8 +16,9 @@ nodes and wires them in. Input names match library/shading.py.
 csgo_weapon.vfx as implemented here (approximation, Valve does not
 document the shader):
 
-* color adjustments (hue in degrees, saturation, brightness, contrast)
-  apply where the tint mask is white (no tint mask = everywhere)
+* tint, then color adjustments (contrast, brightness, hue rotation around
+  the grey axis in degrees, saturation), both where the tint mask is white
+  (no tint mask = everywhere)
 * detail texture is multiplied in (default detail = 1x1 white), optionally
   only inside the tint mask
 * ``g_tMetalness`` is packed: R roughness, G metalness, B effect mask;
@@ -35,7 +36,7 @@ from .builder import GroupBuilder, principled, set_bsdf
 
 # Bump when group contents change; outdated groups are renamed (existing
 # materials keep working) and rebuilt.
-GROUP_VERSION = 8
+GROUP_VERSION = 10
 VERSION_KEY = "cs_charm_version"
 
 WEAPON_GROUP = "CS2 Charm Weapon"
@@ -47,16 +48,8 @@ FLAT_NORMAL = (0.5, 0.5, 1.0, 1.0)
 WHITE = (1.0, 1.0, 1.0, 1.0)
 
 
-def _hue_shift(b, color, degrees, fac=1.0, saturation=1.0, x=None, y=0):
-    """Hue/Saturation node with the hue given in degrees (wraps around)."""
-    hue = b.math("FRACT", b.math("ADD", b.math("DIVIDE", degrees, 360.0, x=x, y=y), 0.5, x=x, y=y), x=x, y=y)
-    n = b.node("ShaderNodeHueSaturation", x, y)
-    b.set_or_link(n, "Hue", hue)
-    b.set_or_link(n, "Saturation", saturation)
-    b.set_or_link(n, "Value", 1.0)
-    b.set_or_link(n, "Fac", fac)
-    b.set_or_link(n, "Color", color)
-    return n.outputs["Color"]
+def _clamp01(b, color, y=0):
+    return b.vmath("MINIMUM", b.vmath("MAXIMUM", color, (0.0, 0.0, 0.0), y=y), (1.0, 1.0, 1.0), y=y)
 
 
 def _contrast(b, value, contrast, kind="FLOAT", x=None, y=0):
@@ -103,23 +96,28 @@ def _build_uv(tree):
 LUMINANCE = (0.2125, 0.7154, 0.0721)
 
 
+def _rotate_hue(b, col, angle, y):
+    """Hue rotation of the game shaders: around the grey axis by angle (radians),
+    blended in by saturation^0.125. Off at angle 0."""
+    rotate = b.node("ShaderNodeVectorRotate", y=y, rotation_type="AXIS_ANGLE")
+    b.set_or_link(rotate, "Vector", col)
+    b.set_or_link(rotate, "Axis", (1.0, 1.0, 1.0))
+    b.set_or_link(rotate, "Angle", angle)
+    hsv = b.node("ShaderNodeSeparateColor", y=y + 200, mode="HSV")
+    b.set_or_link(hsv, 0, col)
+    off = b.math("LESS_THAN", b.math("ABSOLUTE", angle, y=y + 400), 1e-6, y=y + 400)
+    fac = b.math("MAXIMUM", b.math("POWER", hsv.outputs[1], 0.125, y=y + 200), off, y=y + 200)
+    return b.mix("RGBA", fac, b.vmath("DOT_PRODUCT", col, LUMINANCE, y=y + 200), rotate.outputs[0], y=y)
+
+
 def _pearlescence(b, col, normal, scale, mask):
-    """csgo_weapon pearlescence, same model as cs.weapon: the color rotates
-    around the grey axis by scale * (1 - N.V) * mask radians, blended in by
-    saturation^0.125. Off at scale 0."""
+    """csgo_weapon pearlescence, same model as cs.weapon: the hue rotates by
+    scale * (1 - N.V) * mask radians."""
     weight = b.node("ShaderNodeLayerWeight", y=500)
     b.set_or_link(weight, "Blend", 0.5)  # Facing = 1 - |N.V|
     b.link(normal, weight.inputs["Normal"])
     angle = b.math("MULTIPLY", b.math("MULTIPLY", weight.outputs["Facing"], scale, y=500), mask, y=500)
-    rotate = b.node("ShaderNodeVectorRotate", y=500, rotation_type="AXIS_ANGLE")
-    b.set_or_link(rotate, "Vector", col)
-    b.set_or_link(rotate, "Axis", (1.0, 1.0, 1.0))
-    b.set_or_link(rotate, "Angle", angle)
-    hsv = b.node("ShaderNodeSeparateColor", y=700, mode="HSV")
-    b.set_or_link(hsv, 0, col)
-    off = b.math("LESS_THAN", b.math("ABSOLUTE", scale, y=900), 1e-6, y=900)
-    fac = b.math("MAXIMUM", b.math("POWER", hsv.outputs[1], 0.125, y=700), off, y=700)
-    return b.mix("RGBA", fac, b.vmath("DOT_PRODUCT", col, LUMINANCE, y=700), rotate.outputs[0], y=300)
+    return _rotate_hue(b, col, angle, y=500)
 
 
 def _glitter(b, col, rough, metal, normal, sfx, flake_color, flake_mask, intensity, balance, spread):
@@ -251,18 +249,22 @@ def _build_weapon(tree):
 
     # -- color ---------------------------------------------------------------
     b.column(-900)
-    shifted = _hue_shift(b, color, hue, saturation=sat, y=300)
-    b.column(-700)
-    brightened = b.vmath("SCALE", shifted, scale=bright, y=300)
-    adjusted = _contrast(b, brightened, contrast, kind="COLOR", y=300)
-    b.column(-500)
-    col = b.mix("RGBA", tint, color, adjusted, y=300)
+    # The game's order: the hue shift turns the tinted color (Disco MAC).
+    # g_vColorTint colors only the tint mask (Sticker Slab: the label frame
+    # in the sticker's rarity color); without a mask the whole charm.
+    col = b.mix("RGBA", b.math("MULTIPLY", tint_amount, tint, y=150), color, color_tint, blend="MULTIPLY", y=300)
     detail_mask = b.math("MULTIPLY", detail_blend,
                          b.mix("FLOAT", detail_by_tint, 1.0, tint, y=100), y=100)
     col = b.mix("RGBA", detail_mask, col, detail, blend="MULTIPLY", y=300)
-    # g_vColorTint colors only the tint mask (Sticker Slab: the label frame
-    # in the sticker's rarity color); without a mask the whole charm.
-    col = b.mix("RGBA", b.math("MULTIPLY", tint_amount, tint, y=150), col, color_tint, blend="MULTIPLY", y=300)
+    b.column(-700)
+    adjusted = b.vmath("SCALE", _contrast(b, col, contrast, kind="COLOR", y=300), scale=bright, y=300)
+    adjusted = _rotate_hue(b, _clamp01(b, adjusted, y=300), b.math("RADIANS", hue, y=500), y=700)
+    grey = b.vmath("DOT_PRODUCT", adjusted, LUMINANCE, y=300)
+    grey = b.combine(grey, grey, grey, y=300)
+    saturated = b.vmath("ADD", grey, b.vmath("SCALE", b.vmath("SUBTRACT", adjusted, grey, y=300), scale=sat, y=300),
+                        y=300)
+    b.column(-500)
+    col = b.mix("RGBA", tint, col, _clamp01(b, saturated, y=300), y=300)
     b.column(-400)
     base_n = b.node("ShaderNodeNormalMap", y=-200)
     b.set_or_link(base_n, "Strength", n_strength)
@@ -416,13 +418,15 @@ def _build_liquid(tree):
     line = b.map_range(b.math("ABSOLUTE", dist, y=-600), 0.0006, 0.0, y=-600, interpolation="SMOOTHSTEP")
     line = b.math("MULTIPLY", b.math("MULTIPLY", line, waterline, y=-600), window, y=-600)
 
-    # Colors: glass tint from the texture, liquid hue shifted.
+    # Colors: glass tint from the texture. Liquid as in the game: color times
+    # brightness, darker at the surface line, then the hue rotation. Capped
+    # at 1, a surface cannot reflect more light than it gets.
     b.column(-1100)
     tinted = b.mix("RGBA", 1.0, color, color_tint, blend="MULTIPLY", y=600)
-    liq = _hue_shift(b, liquid, hue, y=350)
+    lit = b.math("MULTIPLY", l_bright, b.math("SUBTRACT", 1.0, line, y=150, clamp=True), y=250)
+    liq = _rotate_hue(b, b.vmath("SCALE", liquid, scale=lit, y=350), b.math("RADIANS", hue, y=50), y=350)
     b.column(-800)
-    liq = b.vmath("SCALE", liq, scale=b.math("MULTIPLY", l_bright, 0.5, y=350), y=350)
-    liq_lit = b.mix("RGBA", line, liq, WHITE, y=250)
+    liq = b.vmath("MAXIMUM", b.vmath("MINIMUM", liq, (1.0, 1.0, 1.0), y=350), (0.0, 0.0, 0.0), y=350)
     # Brighten Empty strengthens the glass color (red window -> salmon).
     empty_col = b.vmath("ADD", b.vmath("SCALE", tinted, scale=b.math("ADD", 1.0, b.math("MULTIPLY", empty, 0.6, y=500),
                                                                        y=500), y=500),
@@ -464,7 +468,7 @@ def _build_liquid(tree):
     see_liquid = b.node("ShaderNodeBsdfTransparent", x=0, y=50)
     b.set_or_link(see_liquid, "Color", b.vmath("MINIMUM", liq, (1.0, 1.0, 1.0), x=-200, y=50))
     fluid = principled(b, x=0, y=-100)
-    set_bsdf(b, fluid, Base_Color=liq_lit, Roughness=l_rough, Normal=n_out, Emission_Color=liq,
+    set_bsdf(b, fluid, Base_Color=liq, Roughness=l_rough, Normal=n_out, Emission_Color=liq,
              Emission_Strength=b.math("ADD", l_emit, b.math("MULTIPLY", glow, 2.0, x=-300, y=-200), x=-300, y=-200))
     b.column(250)
     liquid_sh = b.node("ShaderNodeMixShader", y=0)
